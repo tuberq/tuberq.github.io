@@ -204,6 +204,21 @@
   }
   .stat span { color: var(--muted); font-size: 15px; }
 
+  .bench {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 6px 20px 18px;
+    margin-bottom: 40px;
+  }
+  .bench table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .bench th, .bench td { text-align: right; padding: 12px 0 12px 16px; border-bottom: 1px solid var(--line); }
+  .bench th:first-child { text-align: left; padding-left: 0; }
+  .bench thead th { font-size: 14px; color: var(--muted); font-weight: 600; vertical-align: bottom; }
+  .bench tbody th { font-weight: 600; font-size: 16px; }
+  .bench td { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .bench p { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+
   .grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -257,6 +272,10 @@
     nav.site a { margin-left: 16px; }
     pre.term { font-size: 13px; padding: 16px 18px; }
     .install code { font-size: 13.5px; padding: 12px 14px; }
+    .bench { padding: 4px 16px 16px; }
+    .bench th, .bench td { padding-left: 10px; }
+    .bench tbody th { font-size: 15px; }
+    .bench td { font-size: 19px; }
   }
 </style>
 </head>
@@ -324,6 +343,18 @@
         <div class="stat"><b>~512 bytes</b><span>of RAM per job with its body on disk, whatever the body's size</span></div>
         <div class="stat"><b>1 binary</b><span>with no Redis, database or runtime to run beside it</span></div>
         <div class="stat"><b>100 ms</b><span>between write-ahead log fsyncs, or fsync before every reply</span></div>
+      </div>
+      <div class="bench">
+        <table>
+          <thead>
+            <tr><th scope="col">Jobs a second</th><th scope="col">One at a time</th><th scope="col">In batches of 1,000</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Put</th><td>64,000</td><td>750,000</td></tr>
+            <tr><th scope="row">Reserve and delete</th><td>32,000</td><td>410,000</td></tr>
+          </tbody>
+        </table>
+        <p>Tuber 0.36 on a 4-vCPU cloud VM (AMD EPYC), with one server thread, the write-ahead log on, 64-byte bodies and four client connections over loopback, each waiting for its reply. <a href="https://github.com/tuberq/tuber#performance">More numbers</a></p>
       </div>
       <div class="split">
         <div>
@@ -419,7 +450,7 @@
   <section id="install">
     <div class="wrap">
       <h2>Install.</h2>
-      <p class="section-lead">Pre-built for macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM).</p>
+      <p class="section-lead">Pre-built for macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM): use a package manager below, or download a binary from the <a href="https://github.com/tuberq/tuber/releases">releases page</a>.</p>
       <div class="install-list">
         <div>
           <h3>Homebrew</h3>
@@ -432,13 +463,14 @@
     server -l 0.0.0.0 -p 11300</pre>
         </div>
         <div>
+          <h3>Arch Linux (AUR)</h3>
+          <pre class="term"><span class="p">$ </span>yay -S tuber-bin
+<span class="p">$ </span>yay -S tuber-rs-bin</pre>
+        </div>
+        <div>
           <h3>Cargo</h3>
           <pre class="term"><span class="p">$ </span>cargo install --git \
     https://github.com/tuberq/tuber</pre>
-        </div>
-        <div>
-          <h3>Binaries</h3>
-          <p>Download one for your platform from the <a href="https://github.com/tuberq/tuber/releases">releases page</a>.</p>
         </div>
       </div>
     </div>
