@@ -380,7 +380,7 @@
         </div>
         <div class="card">
           <h3>Job group pipelines</h3>
-          <p>Fan out with <code>grp:</code> and fan in with <code>aft:</code>. A follow-up waits until every job in its group is done, so stages chain into a pipeline.</p>
+          <p>Fan out with <code>grp:</code> and fan in with <code>aft:</code>. A follow-up waits until every job in its group is done, so stages chain into a pipeline. A put that would close a loop of groups waiting on each other is refused, however long the loop, so a pipeline can never wait on itself.</p>
         </div>
         <div class="card">
           <h3>Concurrency and rate keys</h3>
