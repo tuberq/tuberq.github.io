@@ -66,7 +66,13 @@ worker 0: job 1 completed</pre>
 <p class="note"><code>tuber work</code> runs whatever is put in the queue, as you. Only use it on a server where you trust everyone who can put jobs.</p>
 
 <h2 id="from-code">Do it from your app</h2>
-<p>In Ruby, with the <a href="https://github.com/tuberq/tuber-ruby"><code>tuber</code> gem</a> (<code>gem install tuber</code>):</p>
+<p>The same two programs in each language: one puts a job, the other works jobs until you stop it.</p>
+
+<div class="tabs">
+<section data-lang="ruby">
+<h3>Ruby</h3>
+<p>With the <a href="https://github.com/tuberq/tuber-ruby"><code>tuber</code> gem</a>:</p>
+<pre class="term"><span class="p">$ </span>gem install tuber</pre>
 <pre class="term"><span class="c"># put.rb</span>
 require "tuber"
 
@@ -81,14 +87,61 @@ worker.lane(tubes: "emails", threads: 2) do |job|
   puts "sending: #{job.body}"
 end
 worker.run   <span class="c"># until Ctrl-C, or SIGTERM</span></pre>
-<p>For Rails, there's an <a href="using.html#rails">ActiveJob adapter</a>. For other languages, use any <a href="https://github.com/beanstalkd/beanstalkd/wiki/Client-Libraries">beanstalkd client</a>, as Tuber speaks beanstalkd's protocol. In Python, with <a href="https://pypi.org/project/greenstalk/">greenstalk</a>:</p>
-<pre class="term">import greenstalk
+</section>
 
-with greenstalk.Client(("127.0.0.1", 11300), use="emails", watch="emails") as client:
-    client.put("welcome ada@example.com")
-    job = client.reserve()
-    print("sending:", job.body)
-    client.delete(job)</pre>
+<section data-lang="python">
+<h3>Python</h3>
+<p>With <a href="https://pypi.org/project/greenstalk/">greenstalk</a>, a beanstalkd client, as Tuber speaks beanstalkd's protocol:</p>
+<pre class="term"><span class="p">$ </span>pip install greenstalk</pre>
+<pre class="term"><span class="c"># put.py</span>
+import greenstalk
+
+with greenstalk.Client(("127.0.0.1", 11300), use="emails") as client:
+    client.put("welcome ada@example.com")</pre>
+<pre class="term"><span class="c"># work.py</span>
+import greenstalk
+
+with greenstalk.Client(("127.0.0.1", 11300), watch="emails") as client:
+    while True:   <span class="c"># until Ctrl-C</span>
+        job = client.reserve()
+        print("sending:", job.body)
+        client.delete(job)</pre>
+</section>
+
+<section data-lang="rust">
+<h3>Rust</h3>
+<p>With <a href="https://github.com/tuberq/tuber-rs">tuber-lib</a>, an async client for Tokio:</p>
+<pre class="term"><span class="p">$ </span>cargo add tuber-lib --git https://github.com/tuberq/tuber-rs
+<span class="p">$ </span>cargo add tokio --features macros,rt-multi-thread</pre>
+<pre class="term"><span class="c">// src/bin/put.rs</span>
+use tuber_lib::TuberClient;
+
+#[tokio::main]
+async fn main() -> tuber_lib::Result&lt;()> {
+    let mut client = TuberClient::connect("127.0.0.1:11300").await?;
+    client.use_tube("emails").await?;
+    <span class="c">// priority, delay, TTR</span>
+    client.put(65536, 0, 120, b"welcome ada@example.com").await?;
+    Ok(())
+}</pre>
+<pre class="term"><span class="c">// src/bin/work.rs</span>
+use tuber_lib::{Reserved, TuberClient};
+
+#[tokio::main]
+async fn main() -> tuber_lib::Result&lt;()> {
+    let mut client = TuberClient::connect("127.0.0.1:11300").await?;
+    client.watch_only("emails").await?;
+    loop {   <span class="c">// until Ctrl-C</span>
+        if let Reserved::Job(job) = client.reserve().await? {
+            println!("sending: {}", String::from_utf8_lossy(&amp;job.body));
+            client.delete(job.id).await?;
+        }
+    }
+}</pre>
+</section>
+</div>
+
+<p>For Rails, there's an <a href="using.html#rails">ActiveJob adapter</a>. For other languages, use any <a href="https://github.com/beanstalkd/beanstalkd/wiki/Client-Libraries">beanstalkd client</a>.</p>
 
 <h2 id="next">Where to go next</h2>
 <div class="next">
@@ -105,5 +158,6 @@ with greenstalk.Client(("127.0.0.1", 11300), use="emails", watch="emails") as cl
     <span><a href="https://github.com/tuberq/tuberq.github.io/blob/main/docs/index.html">Edit this page</a> · <a href="https://github.com/tuberq/tuber/releases">Releases</a> · <a href="https://github.com/tuberq">GitHub</a></span>
   </div>
 </footer>
+<script src="tabs.js"></script>
 </body>
 </html>

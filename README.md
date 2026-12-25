@@ -2,7 +2,7 @@
 
 The website for [Tuber](https://github.com/tuberq/tuber), served by GitHub Pages at <https://tuberq.github.io/>.
 
-It's plain static HTML: `index.html` is the front page, and `docs/` the documentation (a quickstart, running Tuber, using it, and its commands). Edit a page and push to `main`, and GitHub Pages publishes it within a minute or two. `.nojekyll` turns off Jekyll processing, so files are served exactly as they are.
+It's plain static HTML: `index.html` is the front page, and `docs/` the documentation (a quickstart, running Tuber, using it, and its commands). Examples in several languages go in a `<div class="tabs">`, one `<section data-lang="…">` with an `<h3>` each, which `docs/tabs.js` turns into tabs. Edit a page and push to `main`, and GitHub Pages publishes it within a minute or two. `.nojekyll` turns off Jekyll processing, so files are served exactly as they are.
 
 To preview locally:
 
