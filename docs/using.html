@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using Tuber · Tuber docs</title>
+<meta name="description" content="How to use Tuber from an app: putting and working jobs, failures, unique jobs, groups, limits and schedules.">
+<link rel="canonical" href="https://tuberq.github.io/docs/using.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="../">tuber<span>_</span></a>
+    <nav class="site" aria-label="Site">
+      <a class="hide-sm" href="../#features">Features</a>
+      <a class="hide-sm" href="../#install">Install</a>
+      <a href="./">Docs</a>
+      <a href="https://github.com/tuberq">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="side" aria-label="Documentation">
+    <ul>
+      <li><a href="./">Quickstart</a></li>
+      <li><a href="running.html">Running Tuber</a></li>
+      <li><a href="using.html" aria-current="page">Using Tuber</a>
+        <ul>
+          <li><a href="#model">How it works</a></li>
+          <li><a href="#put">Put a job</a></li>
+          <li><a href="#work">Work jobs</a></li>
+          <li><a href="#rails">Use it from Rails</a></li>
+          <li><a href="#failures">When a job fails</a></li>
+          <li><a href="#unique">Put a job only once</a></li>
+          <li><a href="#groups">Run something when a group finishes</a></li>
+          <li><a href="#concurrency">Limit how many run at once</a></li>
+          <li><a href="#rate">Limit how often they start</a></li>
+          <li><a href="#schedules">Run jobs on a schedule</a></li>
+          <li><a href="#batches">Handle many jobs at once</a></li>
+          <li><a href="#weights">Share workers between tubes</a></li>
+          <li><a href="#sessions">Keep jobs through a dropped connection</a></li>
+          <li><a href="#refused">When a put is refused</a></li>
+          <li><a href="#stuck">Why isn't my job running?</a></li>
+          <li><a href="#other-languages">Other languages</a></li>
+          <li><a href="#beanstalkd">Coming from beanstalkd</a></li>
+        </ul>
+      </li>
+      <li><a href="commands.html">Commands</a></li>
+    </ul>
+  </nav>
+
+  <main>
+<h1>Using Tuber</h1>
+<p class="lead">For whoever writes the app. The examples are Ruby, with the <a href="https://github.com/tuberq/tuber-ruby"><code>tuber</code> gem</a>. The features work from any language, and <a href="#other-languages">other languages</a> says how.</p>
+
+<h2 id="model">How it works</h2>
+<p>Your app <strong>puts</strong> a job into a named queue, called a <strong>tube</strong>. A worker <strong>reserves</strong> it, which hides it from other workers, does the work, and <strong>deletes</strong> it.</p>
+<pre class="term">put ──▶ ready ──reserve──▶ reserved ──delete──▶ gone
+          ▲                   │
+          ├──── release ──────┤   <span class="c">try again, now or after a delay</span>
+          ├─ worker is lost ──┤   <span class="c">it crashed, or took too long</span>
+          │                   │
+          └── kick ─ buried ◀─┘   <span class="c">it failed: set aside to look at</span></pre>
+<ul>
+  <li>A <strong>job</strong> is a body, which Tuber never looks inside, and some settings. JSON is the usual choice.</li>
+  <li>A <strong>tube</strong> exists once you use it. There's nothing to create.</li>
+  <li><strong>TTR</strong>, time to run, is how many seconds a worker can go quiet before Tuber gives its job to another.</li>
+</ul>
+<p class="note"><strong>Write jobs that are safe to run twice.</strong> If a worker does the work and dies before its delete arrives, the job runs again. No setting prevents every case of that.</p>
+
+<h2 id="put">Put a job</h2>
+<pre class="term">require "tuber"
+require "json"
+
+tuber = Tuber.new("127.0.0.1:11300")   <span class="c"># or set TUBER_URL</span>
+emails = tuber.tubes["emails"]
+
+emails.put({ to: "ada@example.com" }.to_json)
+emails.put({ to: "bob@example.com" }.to_json, pri: 100, delay: 60, ttr: 30)</pre>
+<div class="scroll"><table>
+  <thead><tr><th>Option</th><th>Default</th><th></th></tr></thead>
+  <tbody>
+    <tr><td><code>pri:</code></td><td>65536</td><td>Lower runs sooner. 0 is the most urgent</td></tr>
+    <tr><td><code>delay:</code></td><td>0</td><td>Seconds before a worker can have it</td></tr>
+    <tr><td><code>ttr:</code></td><td>120</td><td>Seconds a worker can go quiet before the job goes to another</td></tr>
+  </tbody>
+</table></div>
+<p>Threads can share one client for putting jobs. After a fork, make a new one.</p>
+
+<h2 id="work">Work jobs</h2>
+<pre class="term">worker = Tuber::Worker.new("127.0.0.1:11300")
+
+worker.lane(tubes: "emails", threads: 4, retries: 5) do |job|
+  send_email(JSON.parse(job.body))
+end
+
+worker.on_error { |error, job| ErrorTracker.notify(error) }
+worker.run</pre>
+<p>When the block returns, the job is deleted. When it raises, the job is tried again up to <code>retries</code> times, after about 5 seconds and then twice as long each time, up to 5 minutes. After that it's buried. On <code>SIGTERM</code> the worker finishes what it has, for up to 8 seconds, and gives back the rest.</p>
+<p>The worker keeps a long job reserved while the block runs, so <code>ttr</code> needn't be as long as the work. Keep it short: it's also how long a job waits if its worker is killed.</p>
+<p>To do each step yourself:</p>
+<pre class="term">tuber.tubes.watch!("emails")
+job = tuber.tubes.reserve(5)   <span class="c"># waits up to 5 seconds, then raises Tuber::TimedOutError</span>
+send_email(JSON.parse(job.body))
+job.delete
+<span class="c"># or job.release(delay: 30), or job.bury(reason: "no-address")</span></pre>
+<p>Give each thread that reserves a client of its own.</p>
+
+<h2 id="rails">Use it from Rails</h2>
+<p><a href="https://github.com/tuberq/tuber-rails"><code>tuber-rails</code></a> is an ActiveJob adapter, so your job classes stay as they are. It needs Rails 8.0 or later.</p>
+<pre class="term"><span class="p">$ </span>bundle add tuber-rails
+<span class="p">$ </span>bin/rails generate tuber:install
+<span class="p">$ </span>TUBER_URL=127.0.0.1:11300 bin/jobs</pre>
+<p>The generator sets production's queue adapter, and writes <code>bin/jobs</code>, which is the worker, and <code>config/tuber.rb</code>, which says which queues it works. A queue that isn't listed there is never worked.</p>
+<p>The features below are options on a job class:</p>
+<pre class="term">class ImportRowJob &lt; ApplicationJob
+  tuber idempotency: -&gt;(row) { "row-#{row.id}" },
+        concurrency: -&gt;(row) { "account-#{row.account_id}" },
+        rate: "supplier-api"
+
+  def perform(row) = row.import!
+end</pre>
+
+<h2 id="failures">When a job fails</h2>
+<p>There are two kinds of failure, and Tuber treats them differently.</p>
+<h3>The work failed, and the worker knows</h3>
+<p>The worker decides: release the job to try again, or bury it. A buried job stays until someone kicks or deletes it. To see what's buried, and retry some of it once it's fixed:</p>
+<pre class="term">emails.list_buried.map(&amp;:bury_reason).tally
+<span class="c"># =&gt; {"Net::ReadTimeout"=&gt;41, "KeyError"=&gt;3}</span>
+
+emails.kick_buried(1000, reason: "KeyError")   <span class="c"># =&gt; 3</span></pre>
+<h3>The worker was lost</h3>
+<p>It crashed, was killed, or went quiet for longer than the TTR. Tuber gives the job to another worker: at once the first time, then after 30 seconds, 1 minute and 2 minutes. If it's lost five times in a row Tuber buries it, since that job is probably what's killing the workers.</p>
+
+<h2 id="unique">Put a job only once</h2>
+<p>Give the job a key with <code>idp:</code>. While a job with that key is in the tube, another put adds nothing, and returns the first one's ID.</p>
+<pre class="term">reports.put(body, idp: "daily-report")                     <span class="c"># until the job is deleted</span>
+reports.put(body, idp: ["daily-report", 300])              <span class="c"># and for 300 seconds after</span>
+reports.put(body, idp: ["product-7", :until_reserved])     <span class="c"># until a worker starts it</span></pre>
+<ul>
+  <li><strong>The last form</strong> is for "run this after the latest change". A change made while the job runs queues one more.</li>
+  <li><strong>If the first job is buried</strong>, the put kicks it, so asking again tries again. It runs with its own body, not the new one.</li>
+</ul>
+
+<h2 id="groups">Run something when a group finishes</h2>
+<p>Put jobs in a group with <code>grp:</code>. A job with <code>aft:</code> waits until every job in that group has been deleted.</p>
+<pre class="term">rows.each { |row| imports.put(row.to_json, grp: "import-7") }
+imports.put("send summary", aft: "import-7")</pre>
+<ul>
+  <li><strong>Put the group's jobs first.</strong> If the group is empty when the <code>aft:</code> job arrives, that job runs at once.</li>
+  <li><strong>A buried job holds up its group</strong> until it's kicked or deleted. <code>tuber.tubes.stats_group("import-7").buried_jobs</code> names it.</li>
+  <li><strong>Use a new name for each run</strong>, such as an ID, so that two runs don't wait on each other.</li>
+  <li><strong>Chain stages</strong> by giving a job both: <code>aft: "extract", grp: "transform"</code>.</li>
+</ul>
+
+<h2 id="concurrency">Limit how many run at once</h2>
+<p>Jobs that share a <code>con:</code> key run one at a time, across every tube and worker. To allow more, set the key's limit in the server:</p>
+<pre class="term">orders.put(body, con: "customer-42")       <span class="c"># one at a time for this customer</span>
+
+orders.put(body, con: "warehouse")
+tuber.cons.set("warehouse", limit: 4)      <span class="c"># four at a time, for jobs already queued too</span></pre>
+<p>A limit of 0 pauses the key. With <code>-b</code>, limits outlast a restart.</p>
+
+<h2 id="rate">Limit how often they start</h2>
+<p>Jobs that share a <code>rate:</code> key start at least an interval apart. For an API that allows 2 requests a second:</p>
+<pre class="term">tuber.rates.set("shopify", interval: 500)   <span class="c"># milliseconds</span>
+orders.put(body, rate: "shopify")</pre>
+<p>Until the key has an interval, it holds nothing back. A job can have a <code>rate:</code> key and a <code>con:</code> key. While a key's jobs wait, workers are given other jobs.</p>
+
+<h2 id="schedules">Run jobs on a schedule</h2>
+<p>Tuber can put jobs on a timer itself, so you don't need cron or a scheduler process. Your app sends its whole schedule when it's deployed:</p>
+<pre class="term">tuber.schedules.sync("my-app") do |s|
+  s.add "nightly-report", tube: "reports", cron: "0 2 * * *", zone: "Australia/Melbourne",
+        body: "nightly report", idp: "nightly-report"
+  s.add "poll-feeds", tube: "feeds", every: "10m", body: "poll", idp: "poll-feeds"
+end</pre>
+<ul>
+  <li><strong>Send every entry each time.</strong> One you leave out is removed.</li>
+  <li><strong>Every process can send it.</strong> The same schedule sent twice changes nothing, and each entry still fires once.</li>
+  <li><strong>If Tuber was down</strong> when an entry was due, it fires once when it's back.</li>
+  <li><strong>Without <code>-b</code></strong>, a restart forgets the schedule until your app sends it again.</li>
+</ul>
+<p>The <a href="https://github.com/tuberq/tuber/blob/main/docs/scheduling.md">scheduling guide</a> covers daylight saving, missed runs, and moving from another scheduler.</p>
+
+<h2 id="batches">Handle many jobs at once</h2>
+<p>A batch is up to 1,000 jobs in one round trip:</p>
+<pre class="term">emails.put_batch([["body 1", { pri: 10 }], ["body 2"]])
+
+worker.lane(tubes: "search-updates", batch: 1000) do |jobs|
+  search.push(jobs.map(&amp;:body))
+end</pre>
+
+<h2 id="weights">Share workers between tubes</h2>
+<p>A worker on several tubes takes the most urgent job from any of them, so a busy tube can crowd out the rest. Give the tubes weights to share out the workers' time instead:</p>
+<pre class="term">worker.lane(tubes: { "critical" =&gt; 6, "default" =&gt; 2 }, threads: 4) { |job| run(job) }</pre>
+
+<h2 id="sessions">Keep jobs through a dropped connection</h2>
+<p>When a worker's connection closes, its jobs normally go back to the queue at once, even if the worker is still busy with them. In a <strong>session</strong> they stay reserved until their TTR runs out, and the worker carries on when it reconnects. With <code>-b</code>, that includes a restart of Tuber.</p>
+<p>The Ruby gem does this by itself. From another language, send <code>session &lt;random id&gt;</code> before the first reserve. <a href="https://github.com/tuberq/tuber/blob/main/docs/protocol.md#session-idrn">The rules</a>.</p>
+
+<h2 id="refused">When a put is refused</h2>
+<div class="scroll"><table>
+  <thead><tr><th>Reply</th><th>In Ruby</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td><code>OUT_OF_MEMORY</code></td><td><code>Tuber::OutOfMemoryError</code></td><td rowspan="2">The queue is full. The job was <strong>not</strong> stored, so try later, or tell your user</td></tr>
+    <tr><td><code>OUT_OF_STORAGE</code></td><td><code>Tuber::OutOfStorageError</code></td></tr>
+    <tr><td><code>DRAINING</code></td><td><code>Tuber::DrainingError</code></td><td>Tuber is being emptied. Try later</td></tr>
+    <tr><td><code>JOB_TOO_BIG</code></td><td><code>Tuber::JobTooBigError</code></td><td>Store the data elsewhere and put its key</td></tr>
+    <tr><td>No answer</td><td><code>Tuber::NotConnected</code></td><td>It may have been stored. Trying again is safe if the job has an <code>idp:</code> key</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="stuck">Why isn't my job running?</h2>
+<p>Ask for its state with <code>tuber.jobs.find(id).stats</code>, or for its tube's with <code>tuber stats -t emails</code>.</p>
+<div class="scroll"><table>
+  <thead><tr><th>It's</th><th>Because</th></tr></thead>
+  <tbody>
+    <tr><td><code>ready</code></td><td>No worker watches its tube, they're all busy, the tube is paused, or its <code>con:</code> or <code>rate:</code> key is holding it. <code>time-short-of-workers</code> grows only if more workers would help</td></tr>
+    <tr><td><code>reserved</code></td><td>A worker has it. If that worker is stuck, <code>tuber.jobs.cancel(id)</code> deletes the job</td></tr>
+    <tr><td><code>delayed</code></td><td>Its delay isn't up, or it has an <code>aft:</code> group that isn't finished</td></tr>
+    <tr><td><code>buried</code></td><td>It failed. <code>bury-reason</code> says why, if the worker gave a reason</td></tr>
+    <tr><td>not found</td><td>It has finished, or it was a duplicate and you have the wrong ID</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="other-languages">Other languages</h2>
+<p>Any <a href="https://github.com/beanstalkd/beanstalkd/wiki/Client-Libraries">beanstalkd client</a> can put, reserve, release, bury and delete. Tuber's own features are words on the end of the <code>put</code> line, such as <code>idp:daily-report</code> or <code>con:customer-42</code>, and a few new commands. A beanstalkd client won't know those, but the protocol is plain text and easy to send yourself:</p>
+<pre class="term"><span class="p">$ </span>printf 'use emails\r\nput 0 0 60 5 idp:greet-1\r\nhello\r\nquit\r\n' | nc 127.0.0.1 11300
+USING emails
+INSERTED 1</pre>
+<p><a href="commands.html">Commands</a> lists them all. For Rust there's <a href="https://github.com/tuberq/tuber-rs">tuber-lib</a>, and for scripts tuber-cli, which prints JSON.</p>
+
+<h2 id="beanstalkd">Coming from beanstalkd</h2>
+<p>Point your clients at Tuber and they'll work. Three things differ:</p>
+<ul>
+  <li><strong>A job lost five times in a row is buried</strong>, where beanstalkd would hand it out for ever. <code>--max-losses 0 --loss-delay 0</code> turns that off.</li>
+  <li><strong>Jobs can be up to 1 MiB</strong>, where beanstalkd's default is 64 KiB. <code>-z</code> changes it.</li>
+  <li><strong>The data folder is different.</strong> Tuber can't read a beanstalkd binlog, so let the old server empty before you turn it off.</li>
+</ul>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Written for Tuber 0.39.</span>
+    <span><a href="https://github.com/tuberq/tuberq.github.io/blob/main/docs/using.html">Edit this page</a> · <a href="https://github.com/tuberq/tuber/releases">Releases</a> · <a href="https://github.com/tuberq">GitHub</a></span>
+  </div>
+</footer>
+</body>
+</html>

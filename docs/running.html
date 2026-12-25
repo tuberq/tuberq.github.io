@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running Tuber · Tuber docs</title>
+<meta name="description" content="How to run a Tuber server: Docker, systemd, persistence, limits, health checks, monitoring and upgrades.">
+<link rel="canonical" href="https://tuberq.github.io/docs/running.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="../">tuber<span>_</span></a>
+    <nav class="site" aria-label="Site">
+      <a class="hide-sm" href="../#features">Features</a>
+      <a class="hide-sm" href="../#install">Install</a>
+      <a href="./">Docs</a>
+      <a href="https://github.com/tuberq">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="side" aria-label="Documentation">
+    <ul>
+      <li><a href="./">Quickstart</a></li>
+      <li><a href="running.html" aria-current="page">Running Tuber</a>
+        <ul>
+          <li><a href="#network">Keep it on a private network</a></li>
+          <li><a href="#docker">Run it with Docker</a></li>
+          <li><a href="#systemd">Run it with systemd</a></li>
+          <li><a href="#persistence">Choose what a crash can lose</a></li>
+          <li><a href="#limits">Set its limits</a></li>
+          <li><a href="#health">Check its health</a></li>
+          <li><a href="#monitoring">Know when something's wrong</a></li>
+          <li><a href="#stopping">Stop and restart it</a></li>
+          <li><a href="#upgrading">Upgrade it</a></li>
+          <li><a href="#backups">Back it up</a></li>
+          <li><a href="#damage">If it won't start</a></li>
+          <li><a href="#sockets">Other ways to connect</a></li>
+          <li><a href="#not">What it doesn't do</a></li>
+          <li><a href="#options">All the options</a></li>
+        </ul>
+      </li>
+      <li><a href="using.html">Using Tuber</a></li>
+      <li><a href="commands.html">Commands</a></li>
+    </ul>
+  </nav>
+
+  <main>
+<h1>Running Tuber</h1>
+<p class="lead">For whoever looks after the server. If you're writing the app that uses it, see <a href="using.html">Using Tuber</a>.</p>
+
+<h2 id="network">Keep it on a private network</h2>
+<p>Tuber has no passwords and no encryption. <strong>Anyone who can connect can read, take and delete every job</strong>, and unless you tell it otherwise it listens on every network interface. So, before anything else:</p>
+<ul>
+  <li>If its clients are on the same machine, listen there only: <code>-l 127.0.0.1</code>, or a <a href="#sockets">Unix socket</a>.</li>
+  <li>If they're on other machines, put them all on a private network or a VPN such as WireGuard, and listen on that address.</li>
+  <li>With Docker, publish the port on an address you choose. <code>-p 11300:11300</code> publishes it on all of them, and Docker's rules can bypass the host's firewall.</li>
+</ul>
+
+<h2 id="docker">Run it with Docker</h2>
+<pre class="term"><span class="c"># compose.yaml</span>
+services:
+  tuber:
+    image: ghcr.io/tuberq/tuber:0.39.0
+    command: server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11300:11300"
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - tuber-data:/data
+    environment:
+      TUBER_BINLOG_DIR: /data
+      TUBER_MAX_STORAGE_BYTES: 10g
+      TUBER_MAX_JOBS_SIZE: 1g
+      TUBER_METRICS_PORT: 9100
+    mem_limit: 1536m
+
+volumes:
+  tuber-data:</pre>
+<p>Apps in the same Compose project reach it at <code>tuber:11300</code>, and don't need the published ports.</p>
+<p>Every option of <code>tuber server</code> has an environment variable. Prefer those in a container: the image's health check reads them, and it can't see flags.</p>
+
+<h2 id="systemd">Run it with systemd</h2>
+<p>Put the binary at <code>/usr/local/bin/tuber</code>, and this in <code>/etc/systemd/system/tuber.service</code>:</p>
+<pre class="term">[Unit]
+Description=Tuber job queue
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/tuber server
+Environment=TUBER_LISTEN=127.0.0.1
+Environment=TUBER_BINLOG_DIR=/var/lib/tuber
+Environment=TUBER_MAX_STORAGE_BYTES=10g
+Environment=TUBER_METRICS_PORT=9100
+DynamicUser=yes
+StateDirectory=tuber
+LimitNOFILE=65536
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target</pre>
+<pre class="term"><span class="p">$ </span>sudo systemctl daemon-reload
+<span class="p">$ </span>sudo systemctl enable --now tuber
+<span class="p">$ </span>tuber status -a :9100
+{"state":"primary","generation":0,"percent_full":0.0, …}</pre>
+<p>However you run it, have something restart it. Tuber exits on purpose, with status 74, if it can't write its log to disk, and recovers when it starts again.</p>
+
+<h2 id="persistence">Choose what a crash can lose</h2>
+<div class="scroll"><table>
+  <thead><tr><th>Start it with</th><th>A restart loses</th><th>A crash or power cut loses</th></tr></thead>
+  <tbody>
+    <tr><td>No <code>-b</code></td><td>Every job</td><td>Every job</td></tr>
+    <tr><td><code>-b &lt;dir&gt; -s &lt;size&gt;</code></td><td>Nothing</td><td>Up to the last 100 ms</td></tr>
+    <tr><td>The same, with <code>--sync-interval 0</code></td><td>Nothing</td><td>Nothing that was acknowledged</td></tr>
+  </tbody>
+</table></div>
+<p><code>-b</code> names the folder for the log and the larger job bodies. <code>-s</code> caps the disk they use together, and is required with it.</p>
+<p>The second row suits most queues. With <code>--sync-interval 0</code> every reply waits for the disk, which slows a client that puts jobs one at a time. Many clients at once share the wait, and so do the jobs in a <a href="using.html#batches">batch</a>. <a href="https://github.com/tuberq/tuber#performance">The numbers</a>.</p>
+
+<h2 id="limits">Set its limits</h2>
+<p>A full Tuber refuses new jobs and nothing else. Workers can still take, finish and delete jobs, so the queue drains.</p>
+<div class="scroll"><table>
+  <thead><tr><th>Option</th><th>Default</th><th>What it caps</th><th>A put past it gets</th></tr></thead>
+  <tbody>
+    <tr><td><code>--max-jobs-size</code></td><td><code>1g</code></td><td>Memory used by jobs</td><td><code>OUT_OF_MEMORY</code></td></tr>
+    <tr><td><code>-s</code>, <code>--max-storage-bytes</code></td><td>none; needed with <code>-b</code></td><td>Disk used by the log and bodies</td><td><code>OUT_OF_STORAGE</code></td></tr>
+    <tr><td><code>-z</code>, <code>--max-job-size</code></td><td><code>1m</code></td><td>One job's body</td><td><code>JOB_TOO_BIG</code></td></tr>
+  </tbody>
+</table></div>
+<ul>
+  <li><strong>Memory.</strong> With <code>-b</code>, bodies over 256 bytes live on disk, and a job takes about 400 bytes of memory, or up to about 1,400 with several <a href="using.html#unique">keys</a>. So 1 GiB holds roughly 0.8 to 2.7 million jobs. Without <code>-b</code>, bodies are in memory too.</li>
+  <li><strong>In a container</strong>, set <code>--max-jobs-size</code> to no more than about 80% of its memory. The limit doesn't cover connections, or bodies on their way in and out.</li>
+  <li><strong>Big bodies</strong> pass through memory whole when put and when reserved, so a hundred workers each taking a 16 MiB job need 1.6 GiB for a moment. Put large files in object storage, and their key in the job.</li>
+  <li><strong>Connections</strong> are capped by the open files the system allows (<code>ulimit -n</code>). A body store takes one for each 64 MiB. <a href="https://github.com/tuberq/tuber/blob/main/docs/connection-lifecycle.md#sizing-ulimit--n">Sizing it</a>.</li>
+</ul>
+
+<h2 id="health">Check its health</h2>
+<p>With <code>--metrics-port</code> (<code>TUBER_METRICS_PORT</code>), Tuber answers three URLs on that port, from the moment it starts:</p>
+<div class="scroll"><table>
+  <thead><tr><th>URL</th><th>Asks</th><th>Use it for</th></tr></thead>
+  <tbody>
+    <tr><td><code>/status</code></td><td>Can clients use it? <code>200</code> if so, <code>503</code> while it's starting, draining or stopping, <code>500</code> if it's stuck</td><td>Load balancers, uptime monitors, Kubernetes readiness</td></tr>
+    <tr><td><code>/live</code></td><td>Should it be restarted? <code>500</code> if it's stuck, and <code>200</code> otherwise</td><td>Kubernetes liveness</td></tr>
+    <tr><td><code>/metrics</code></td><td></td><td>Prometheus</td></tr>
+  </tbody>
+</table></div>
+<p>Don't use <code>/status</code> to decide on restarts. With a lot of jobs on disk a start can take minutes, and a restart would begin it again.</p>
+<p>From a shell, <code>tuber status -a :9100</code> prints the same and exits 0 if all's well. The port listens where the queue does; <code>--metrics-listen 127.0.0.1</code> moves it.</p>
+
+<h2 id="monitoring">Know when something's wrong</h2>
+<p>There are many metrics. These are the ones to alert on:</p>
+<div class="scroll"><table>
+  <thead><tr><th>Alert when</th><th>It means</th></tr></thead>
+  <tbody>
+    <tr><td><code>tuber_tube_longest_time_ready_seconds</code> is over what you can accept</td><td>A tube has fallen behind</td></tr>
+    <tr><td><code>tuber_tube_buried_jobs</code> rises</td><td>Jobs are failing, and waiting for someone to look</td></tr>
+    <tr><td><code>tuber_puts_refused_total</code> rises</td><td>It's full. A client that didn't try again has lost that job</td></tr>
+    <tr><td><code>percent_full</code> in <code>/status</code> is over 80</td><td>It soon will be</td></tr>
+    <tr><td><code>tuber_job_loss_buries_total</code> rises</td><td>Jobs keep crashing or outlasting their workers</td></tr>
+    <tr><td>The disk itself is nearly full</td><td>Tuber's limit covers only its own files. If it can't write them, it exits</td></tr>
+  </tbody>
+</table></div>
+<p>If a tube is behind, should you add workers? Watch <code>tuber_tube_short_of_workers_seconds_total</code>. If it's rising, yes. If it isn't, a pause, or a concurrency or rate key, is holding the jobs, and more workers would change nothing.</p>
+<p>To watch it live, <a href="https://github.com/tuberq/tuber-rs">tuber-tui</a> is a dashboard for the terminal. The <a href="https://github.com/tuberq/tuber/blob/main/docs/statistics.md">statistics reference</a> has every field.</p>
+
+<h2 id="stopping">Stop and restart it</h2>
+<p>Send it <code>SIGTERM</code>, as Docker and systemd do. With <code>-b</code>, every job is there when it starts again. The port opens only once the jobs are loaded, so a client that can connect can work.</p>
+<ul>
+  <li><strong>Jobs being worked on</strong> go back to the queue, so they can run twice, unless the worker is in a <a href="using.html#sessions">session</a>. The Ruby gem's are.</li>
+  <li><strong>To empty it first</strong>, send <code>SIGUSR1</code>. It then refuses new jobs with <code>DRAINING</code> while workers finish what's there. The <code>undrain</code> command, or a restart, ends that.</li>
+</ul>
+
+<h2 id="upgrading">Upgrade it</h2>
+<p>Read the <a href="https://github.com/tuberq/tuber/blob/main/CHANGES.md">release notes</a> for the versions you're passing; each says what to check. Then:</p>
+<ol>
+  <li>Stop the old version, and <a href="#backups">back up</a> its folder.</li>
+  <li>Try the new version on a copy. <code>tuber check</code> makes one, starts on it, and says whether every job came back:
+<pre class="term"><span class="p">$ </span>sudo tuber check -b /var/lib/tuber --scratch /var/tmp</pre>
+  Or with Docker, where <code>docker volume ls</code> has the volume's full name:
+<pre class="term"><span class="p">$ </span>docker run --rm -v tuber-data:/data:ro -v /var/tmp:/scratch \
+    ghcr.io/tuberq/tuber:&lt;new version&gt; check -b /data --scratch /scratch</pre>
+  It exits 0 if the start is clean. The folder itself is only read.</li>
+  <li>If it says the log is in an older format, start the new version once with <code>--migrate-wal</code> (<code>TUBER_MIGRATE_WAL=true</code>). Older versions can't read the folder after that, which is why you have the backup.</li>
+  <li>Start the new version.</li>
+</ol>
+<p>To go back a version, run the <em>old</em> binary's <code>tuber check</code> on the folder first.</p>
+
+<h2 id="backups">Back it up</h2>
+<p>Everything is in the <code>-b</code> folder. Copy it while Tuber is stopped, or take a filesystem snapshot. Don't copy it file by file from a running server: the files change as you go, and the copy may look damaged. <code>tuber check</code> will tell you whether a copy opens.</p>
+<p>Restoring one brings back jobs that have finished since, and they'll run again.</p>
+
+<h2 id="damage">If it won't start</h2>
+<div class="scroll"><table>
+  <thead><tr><th>The log says</th><th>Do this</th></tr></thead>
+  <tbody>
+    <tr><td>The WAL needs <code>--migrate-wal</code></td><td>You've upgraded across a format change. <a href="#upgrading">Upgrade it</a>, step 3</td></tr>
+    <tr><td>A segment was written by a newer tuber</td><td>Run that version, or restore the backup from before the upgrade</td></tr>
+    <tr><td>A segment is damaged</td><td>Restore a backup, or run <code>tuber check --wal-skip-corrupt</code> to see what would be lost, then start with <code>--wal-skip-corrupt</code> to go on without it. The damaged segment is kept as <code>.corrupt</code>, and <a href="https://github.com/tuberq/tuber#wal-dump"><code>tuber wal dump</code></a> reads the jobs in it</td></tr>
+  </tbody>
+</table></div>
+<p>A crash or a power cut doesn't cause this. Tuber repairs what those leave by itself.</p>
+
+<h2 id="sockets">Other ways to connect</h2>
+<ul>
+  <li><strong>A Unix socket</strong>, for clients on the same machine: <code>tuber server -l unix:/run/tuber/tuber.sock</code>. File permissions then decide who can connect. Clients take the same address.</li>
+  <li><strong>HTTP</strong>, so that a proxy such as Caddy can add TLS: <code>--http-port 8080</code>. The Ruby gem, tuber-cli and tuber-tui take <code>https://</code> addresses; beanstalkd clients can't use it. There's still no authentication, so keep the proxy private too. <a href="https://github.com/tuberq/tuber#http">Setting it up</a>.</li>
+</ul>
+
+<h2 id="not">What it doesn't do</h2>
+<p>Tuber is one server. There's no clustering and no automatic failover: while it's down, the queue is down, and clients have to wait and try again. Tubes keep jobs apart, but they aren't a security boundary, since any client can use any tube.</p>
+
+<h2 id="options">All the options</h2>
+<p><code>tuber server --help</code> lists every option with its variable and default. The <a href="https://github.com/tuberq/tuber#server">README</a> explains each at more length.</p>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Written for Tuber 0.39.</span>
+    <span><a href="https://github.com/tuberq/tuberq.github.io/blob/main/docs/running.html">Edit this page</a> · <a href="https://github.com/tuberq/tuber/releases">Releases</a> · <a href="https://github.com/tuberq">GitHub</a></span>
+  </div>
+</footer>
+</body>
+</html>

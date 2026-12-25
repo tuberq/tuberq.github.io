@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commands · Tuber docs</title>
+<meta name="description" content="Every Tuber command, for the shell and for the protocol.">
+<link rel="canonical" href="https://tuberq.github.io/docs/commands.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="../">tuber<span>_</span></a>
+    <nav class="site" aria-label="Site">
+      <a class="hide-sm" href="../#features">Features</a>
+      <a class="hide-sm" href="../#install">Install</a>
+      <a href="./">Docs</a>
+      <a href="https://github.com/tuberq">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="side" aria-label="Documentation">
+    <ul>
+      <li><a href="./">Quickstart</a></li>
+      <li><a href="running.html">Running Tuber</a></li>
+      <li><a href="using.html">Using Tuber</a></li>
+      <li><a href="commands.html" aria-current="page">Commands</a>
+        <ul>
+          <li><a href="#shell">In the shell</a></li>
+          <li><a href="#protocol">In the protocol</a></li>
+          <li><a href="#producing">Putting jobs</a></li>
+          <li><a href="#tags">Tags on a put</a></li>
+          <li><a href="#working">Working jobs</a></li>
+          <li><a href="#looking">Looking at jobs, and retrying or removing them</a></li>
+          <li><a href="#keys">Keys and groups</a></li>
+          <li><a href="#scheduling">Schedules</a></li>
+          <li><a href="#server">The server and its tubes</a></li>
+          <li><a href="#errors">When a command is refused</a></li>
+        </ul>
+      </li>
+    </ul>
+  </nav>
+
+  <main>
+<h1>Commands</h1>
+<p class="lead">Every command, briefly. The <a href="https://github.com/tuberq/tuber/blob/main/docs/protocol.md">protocol reference</a> has the details and the edge cases.</p>
+
+<h2 id="shell">In the shell</h2>
+<div class="scroll"><table>
+  <thead><tr><th>Command</th><th>Does</th></tr></thead>
+  <tbody>
+    <tr><td><code>tuber server</code></td><td>Runs the server. <a href="running.html">Running Tuber</a></td></tr>
+    <tr><td><code>tuber put [body]</code></td><td>Puts a job, or one for each line of its input if there's no body</td></tr>
+    <tr><td><code>tuber work</code></td><td>Runs each job's body as a shell command. Deletes the job if that exits 0, and buries it if not</td></tr>
+    <tr><td><code>tuber tubes</code></td><td>Lists the tubes, with how many jobs are in each state</td></tr>
+    <tr><td><code>tuber stats</code></td><td>Shows the server's statistics, or a tube's with <code>-t</code></td></tr>
+    <tr><td><code>tuber schedules</code></td><td>Lists the scheduled jobs, and when each fires next</td></tr>
+    <tr><td><code>tuber status</code></td><td>Asks the metrics port whether all's well. Exits 0 if so</td></tr>
+    <tr><td><code>tuber check</code></td><td>Tries a start on a copy of a data folder, before an upgrade say</td></tr>
+    <tr><td><code>tuber wal dump</code></td><td>Prints what's in a log segment, or in a damaged one's <code>.corrupt</code> copy</td></tr>
+  </tbody>
+</table></div>
+<p>Those that talk to a queue take its address from <code>-a</code>, or from <code>TUBER_URL</code>, and otherwise try <code>localhost:11300</code>. <code>--help</code> after any of them lists its options. The ones for <code>tuber put</code> and <code>tuber work</code>:</p>
+<div class="scroll"><table>
+  <thead><tr><th>Option</th><th>Default</th><th></th></tr></thead>
+  <tbody>
+    <tr><td><code>-t</code>, <code>--tube</code></td><td><code>default</code></td><td>The tube</td></tr>
+    <tr><td><code>-j</code>, <code>--parallel</code></td><td>1</td><td><code>work</code>: how many commands to run at once</td></tr>
+    <tr><td><code>-p</code>, <code>--pri</code></td><td>65536</td><td><code>put</code>: priority. Lower is sooner</td></tr>
+    <tr><td><code>-d</code>, <code>--delay</code></td><td>0</td><td><code>put</code>: seconds to wait first</td></tr>
+    <tr><td><code>--ttr</code></td><td>120</td><td><code>put</code>: seconds a worker can go quiet</td></tr>
+    <tr><td><code>-i</code>, <code>-g</code>, <code>--aft</code>, <code>-c</code>, <code>--rate</code></td><td></td><td><code>put</code>: the <a href="#tags">tags</a> <code>idp:</code>, <code>grp:</code>, <code>aft:</code>, <code>con:</code> and <code>rate:</code></td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="protocol">In the protocol</h2>
+<p>The rest of this page is what clients send over the connection. Each command is a line of text ending in <code>\r\n</code>, and so is each reply. A body goes on a line of its own after the command or reply, and <code>&lt;bytes&gt;</code> is its length in bytes, without that line's <code>\r\n</code>.</p>
+<pre class="term"><span class="p">&gt; </span>put 100 0 60 5
+<span class="p">&gt; </span>hello
+INSERTED 1
+<span class="p">&gt; </span>reserve
+RESERVED 1 5
+hello
+<span class="p">&gt; </span>delete 1
+DELETED</pre>
+<p>A <span class="ext">+</span> marks what beanstalkd doesn't have. It answers those with <code>UNKNOWN_COMMAND</code>. Replies of <code>OK &lt;bytes&gt;</code> are followed by YAML.</p>
+
+<h3 id="producing">Putting jobs</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>use &lt;tube&gt;</code></td><td>The tube for the puts that follow. <code>default</code> until then</td><td><code>USING &lt;tube&gt;</code></td></tr>
+    <tr><td><code>put &lt;pri&gt; &lt;delay&gt; &lt;ttr&gt; &lt;bytes&gt; [tags]</code></td><td>Put a job. Its body is the next line</td><td><code>INSERTED &lt;id&gt;</code> <code>INSERTED &lt;id&gt; &lt;state&gt;</code></td></tr>
+    <tr><td><code>put-batch &lt;count&gt; &lt;bytes&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Put up to 1,000 jobs. <a href="https://github.com/tuberq/tuber/blob/main/docs/protocol.md#put-batch-count-bytesrnframe">The format</a></td><td><code>INSERTED_BATCH &lt;n&gt;</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="tags">Tags on a put</h3>
+<p>Words after <code>&lt;bytes&gt;</code>, in any order, one of each at most. All are Tuber's.</p>
+<div class="scroll"><table>
+  <thead><tr><th>Tag</th><th>Does</th></tr></thead>
+  <tbody>
+    <tr><td><code>idp:&lt;key&gt;</code></td><td><a href="using.html#unique">Only one job</a> with this key in the tube, until it's deleted</td></tr>
+    <tr><td><code>idp:&lt;key&gt;:&lt;seconds&gt;</code></td><td>And for so long after</td></tr>
+    <tr><td><code>idp:&lt;key&gt;:until-reserved</code></td><td>Until a worker reserves it</td></tr>
+    <tr><td><code>grp:&lt;name&gt;</code></td><td>Puts the job in a <a href="using.html#groups">group</a></td></tr>
+    <tr><td><code>aft:&lt;name&gt;</code></td><td>Holds it until that group is finished</td></tr>
+    <tr><td><code>con:&lt;key&gt;</code></td><td>Jobs with this key <a href="using.html#concurrency">run one at a time</a>, or as many as <code>con-set</code> says</td></tr>
+    <tr><td><code>rate:&lt;key&gt;</code></td><td>Jobs with this key <a href="using.html#rate">start at least so far apart</a>, once <code>rate-set</code> says how far</td></tr>
+    <tr><td><code>tube:&lt;name&gt;</code></td><td>Puts it in this tube, whatever <code>use</code> said</td></tr>
+  </tbody>
+</table></div>
+<p>Tubes, keys and groups have names of up to 200 letters, digits and <code>- + / ; . $ _ ( )</code>, not starting with <code>-</code>.</p>
+
+<h3 id="working">Working jobs</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>watch &lt;tube&gt; [weight]</code></td><td>Also reserve from this tube. The weight is Tuber's addition</td><td><code>WATCHING &lt;count&gt;</code></td></tr>
+    <tr><td><code>ignore &lt;tube&gt;</code></td><td>Stop reserving from this tube</td><td><code>WATCHING &lt;count&gt;</code> <code>NOT_IGNORED</code></td></tr>
+    <tr><td><code>reserve</code></td><td>Wait for a job</td><td><code>RESERVED &lt;id&gt; &lt;bytes&gt;</code> <code>DEADLINE_SOON</code></td></tr>
+    <tr><td><code>reserve-with-timeout &lt;seconds&gt;</code></td><td>The same, for so long</td><td><code>RESERVED &lt;id&gt; &lt;bytes&gt;</code> <code>TIMED_OUT</code> <code>DEADLINE_SOON</code></td></tr>
+    <tr><td><code>reserve-job &lt;id&gt;</code></td><td>Reserve this job</td><td><code>RESERVED &lt;id&gt; &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>reserve-batch &lt;count&gt; [seconds]</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Reserve up to 1,000 jobs: what's ready now, or once one arrives</td><td><code>RESERVED_BATCH &lt;n&gt;</code> <code>DEADLINE_SOON</code></td></tr>
+    <tr><td><code>delete &lt;id&gt;</code></td><td>The job is done, or not wanted</td><td><code>DELETED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>delete-batch &lt;id&gt; ...</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Delete up to 1,000</td><td><code>DELETED_BATCH &lt;deleted&gt; &lt;not_found&gt;</code></td></tr>
+    <tr><td><code>release &lt;id&gt; &lt;pri&gt; &lt;delay&gt;</code></td><td>Give it back, to be tried again</td><td><code>RELEASED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>bury &lt;id&gt; &lt;pri&gt; [reason=&lt;name&gt;]</code></td><td>Set it aside. The reason, one word, is Tuber's addition</td><td><code>BURIED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>touch &lt;id&gt;</code></td><td>Start its TTR again, as the work isn't finished</td><td><code>TOUCHED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>touch-all</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The same, for every job this connection has</td><td><code>TOUCHED_ALL &lt;n&gt;</code></td></tr>
+    <tr><td><code>list-reserved</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The jobs this connection has</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>session &lt;id&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Keep this connection's jobs if it drops. Send it before the first reserve</td><td><code>SESSION new</code> <code>SESSION resumed</code></td></tr>
+    <tr><td><code>reserve-mode &lt;mode&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>How to choose between tubes: <code>fifo</code>, <code>weighted</code> or <code>weighted-fair</code></td><td><code>RESERVE_MODE &lt;mode&gt;</code></td></tr>
+    <tr><td><code>reserve-meta &lt;on|off&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Send each job's stats on its <code>RESERVED</code> line</td><td><code>RESERVE_META &lt;on</code> <code>off&gt;</code></td></tr>
+  </tbody>
+</table></div>
+<p><code>DEADLINE_SOON</code> means a job this connection already has is within a second of its TTR running out. Touch it or finish it, then reserve again.</p>
+
+<h3 id="looking">Looking at jobs, and retrying or removing them</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>peek &lt;id&gt;</code></td><td>See a job without reserving it</td><td><code>FOUND &lt;id&gt; &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>peek-ready</code></td><td>The next ready job in the <code>use</code> tube. Also <code>peek-delayed</code> and <code>peek-buried</code></td><td><code>FOUND &lt;id&gt; &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>peek-reserved</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The oldest job that's reserved</td><td><code>FOUND &lt;id&gt; &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>list-jobs &lt;tube&gt; buried [limit=&lt;n&gt;] [after=&lt;time&gt;] [reason=&lt;name&gt;]</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>A tube's buried jobs, with when and why</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>kick &lt;count&gt;</code></td><td>Make buried jobs ready again, or if there are none, delayed ones, in the <code>use</code> tube</td><td><code>KICKED &lt;count&gt;</code></td></tr>
+    <tr><td><code>kick-job &lt;id&gt;</code></td><td>The same, for one job</td><td><code>KICKED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>kick-buried &lt;tube&gt; &lt;count&gt; [before=&lt;time&gt;] [reason=&lt;name&gt;]</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Kick only the buried jobs that match, oldest first</td><td><code>KICKED &lt;count&gt;</code></td></tr>
+    <tr><td><code>cancel &lt;id&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Delete a job whoever has it. Its worker isn't told</td><td><code>CANCELLED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>flush-buried &lt;tube&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Delete a tube's buried jobs</td><td><code>FLUSHED &lt;count&gt;</code></td></tr>
+    <tr><td><code>flush-tube &lt;tube&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Delete <strong>all</strong> a tube's jobs, reserved ones too</td><td><code>FLUSHED &lt;count&gt;</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="keys">Keys and groups</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>con-set &lt;key&gt; limit=&lt;n&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Set how many of a <code>con:</code> key's jobs can run at once. 0 pauses it, <code>-</code> clears it</td><td><code>CON_SET limit=&lt;n&gt; interval=&lt;ms&gt;</code></td></tr>
+    <tr><td><code>rate-set &lt;key&gt; interval=&lt;ms&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Set the least time between starts of a <code>rate:</code> key's jobs. <code>-</code> clears it</td><td><code>RATE_SET interval=&lt;ms&gt;</code></td></tr>
+    <tr><td><code>stats-con &lt;key&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>A key's limit and jobs. <code>stats-rate</code> is the same for a rate key</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>list-cons</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The keys with a limit. <code>list-rates</code> has those with an interval</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>stats-group &lt;name&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>What a group is waiting on</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>list-groups</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The unfinished groups</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>stats-idp &lt;tube&gt; &lt;key&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The job that holds an <code>idp:</code> key</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="scheduling">Schedules</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>schedule-begin &lt;owner&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Start sending an app's whole schedule</td><td><code>SYNCING &lt;owner&gt;</code></td></tr>
+    <tr><td><code>schedule-put &lt;name&gt; &lt;tube&gt; &lt;pri&gt; &lt;delay&gt; &lt;ttr&gt; &lt;bytes&gt; [tags] &lt;spec&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>One entry. Its body is the next line</td><td><code>STAGED</code> <code>BAD_SCHEDULE</code></td></tr>
+    <tr><td><code>schedule-commit</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Replace the app's old schedule with this one</td><td><code>SYNCED &lt;added&gt; &lt;changed&gt; &lt;removed&gt; &lt;unchanged&gt;</code> <code>ABORTED</code></td></tr>
+    <tr><td><code>schedule-abort</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Don't</td><td><code>ABORTED</code></td></tr>
+    <tr><td><code>list-schedules [&lt;owner&gt;]</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>The entries there are</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>stats-schedule &lt;owner&gt; &lt;name&gt;</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>When one fires next, and how its last fire went</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+  </tbody>
+</table></div>
+<p>A <code>&lt;spec&gt;</code> is five cron fields with an optional time zone (<code>0 2 * * * Australia/Melbourne</code>), <code>@daily</code> and its like, or <code>every 10m</code>.</p>
+
+<h3 id="server">The server and its tubes</h3>
+<div class="scroll"><table class="cmds">
+  <thead><tr><th>Command</th><th>Does</th><th>Replies</th></tr></thead>
+  <tbody>
+    <tr><td><code>stats</code></td><td>The server's statistics</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>stats-tube &lt;tube&gt;</code></td><td>A tube's</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>stats-job &lt;id&gt;</code></td><td>A job's</td><td><code>OK &lt;bytes&gt;</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>list-tubes</code></td><td>Every tube. Also <code>list-tube-used</code> and <code>list-tubes-watched</code>, for this connection's</td><td><code>OK &lt;bytes&gt;</code></td></tr>
+    <tr><td><code>pause-tube &lt;tube&gt; &lt;seconds&gt;</code></td><td>Hand out none of its jobs for so long</td><td><code>PAUSED</code> <code>NOT_FOUND</code></td></tr>
+    <tr><td><code>drain</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Refuse new jobs, server-wide</td><td><code>DRAINING</code></td></tr>
+    <tr><td><code>undrain</code> <span class="ext" title="Not in beanstalkd">+</span></td><td>Take them again</td><td><code>NOT_DRAINING</code></td></tr>
+    <tr><td><code>quit</code></td><td>Close the connection, and give back its jobs</td><td></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="errors">When a command is refused</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Reply</th><th>Means</th></tr></thead>
+  <tbody>
+    <tr><td><code>OUT_OF_MEMORY</code></td><td>Tuber has reached <code>--max-jobs-size</code>. The job wasn't stored</td></tr>
+    <tr><td><code>OUT_OF_STORAGE</code></td><td>It has reached <code>--max-storage-bytes</code>. The job wasn't stored</td></tr>
+    <tr><td><code>DRAINING</code></td><td>It's taking no new jobs for now</td></tr>
+    <tr><td><code>JOB_TOO_BIG</code></td><td>The body is over <code>--max-job-size</code></td></tr>
+    <tr><td><code>EXPECTED_CRLF</code></td><td>The body was longer than <code>&lt;bytes&gt;</code> said. Tuber closes the connection</td></tr>
+    <tr><td><code>BAD_FORMAT</code></td><td>Something on the line isn't valid. <code>BAD_FORMAT CYCLE</code>: groups would wait on each other</td></tr>
+    <tr><td><code>UNKNOWN_COMMAND</code></td><td>This server doesn't have that command</td></tr>
+    <tr><td><code>INTERNAL_ERROR</code></td><td>Tuber couldn't read or write a body on its disk</td></tr>
+  </tbody>
+</table></div>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Written for Tuber 0.39.</span>
+    <span><a href="https://github.com/tuberq/tuberq.github.io/blob/main/docs/commands.html">Edit this page</a> · <a href="https://github.com/tuberq/tuber/releases">Releases</a> · <a href="https://github.com/tuberq">GitHub</a></span>
+  </div>
+</footer>
+</body>
+</html>
