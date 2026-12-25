@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quickstart · Tuber docs</title>
+<meta name="description" content="Install Tuber, put a job, and work it, from the shell and from an app.">
+<link rel="canonical" href="https://tuberq.github.io/docs/">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="../">tuber<span>_</span></a>
+    <nav class="site" aria-label="Site">
+      <a class="hide-sm" href="../#features">Features</a>
+      <a class="hide-sm" href="../#install">Install</a>
+      <a href="./">Docs</a>
+      <a href="https://github.com/tuberq">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="side" aria-label="Documentation">
+    <ul>
+      <li><a href="./" aria-current="page">Quickstart</a>
+        <ul>
+          <li><a href="#install">Install Tuber</a></li>
+          <li><a href="#start">Start a server</a></li>
+          <li><a href="#first-job">Put a job, and work it</a></li>
+          <li><a href="#from-code">Do it from your app</a></li>
+          <li><a href="#next">Where to go next</a></li>
+        </ul>
+      </li>
+      <li><a href="running.html">Running Tuber</a></li>
+      <li><a href="using.html">Using Tuber</a></li>
+      <li><a href="commands.html">Commands</a></li>
+    </ul>
+  </nav>
+
+  <main>
+<h1>Quickstart</h1>
+<p class="lead">A job queue running on your machine, with a worker taking jobs from it, in about five minutes.</p>
+
+<h2 id="install">Install Tuber</h2>
+<pre class="term"><span class="p">$ </span>brew install tuberq/tuber/tuber</pre>
+<p>That's for macOS and Linux with Homebrew. There are also <a href="../#install">packages for Docker, Arch and Cargo</a>, and <a href="https://github.com/tuberq/tuber/releases">binaries to download</a>. It's one file, <code>tuber</code>, which is the server and the command-line client.</p>
+
+<h2 id="start">Start a server</h2>
+<pre class="term"><span class="p">$ </span>tuber server -l 127.0.0.1</pre>
+<p>It listens on port 11300 and keeps everything in memory, so jobs are gone when it stops. That's fine for trying it out. <a href="running.html">Running Tuber</a> has what to change for production.</p>
+
+<h2 id="first-job">Put a job, and work it</h2>
+<p>In a second terminal, put a job. Its body is text of your choosing; here it's a shell command.</p>
+<pre class="term"><span class="p">$ </span>tuber put "echo hello from a job"
+INSERTED 1</pre>
+<p>Then start a worker. <code>tuber work</code> takes jobs as they arrive and runs each one's body in a shell, until you press Ctrl-C.</p>
+<pre class="term"><span class="p">$ </span>tuber work
+worker 0: executing job 1: echo hello from a job
+hello from a job
+worker 0: job 1 completed</pre>
+<p>A command that succeeds has its job deleted. One that fails has its job <em>buried</em>: set aside, so you can see what went wrong and try it again.</p>
+<p class="note"><code>tuber work</code> runs whatever is put in the queue, as you. Only use it on a server where you trust everyone who can put jobs.</p>
+
+<h2 id="from-code">Do it from your app</h2>
+<p>In Ruby, with the <a href="https://github.com/tuberq/tuber-ruby"><code>tuber</code> gem</a> (<code>gem install tuber</code>):</p>
+<pre class="term"><span class="c"># put.rb</span>
+require "tuber"
+
+tuber = Tuber.new("127.0.0.1:11300")
+tuber.tubes["emails"].put("welcome ada@example.com")
+tuber.close</pre>
+<pre class="term"><span class="c"># work.rb</span>
+require "tuber"
+
+worker = Tuber::Worker.new("127.0.0.1:11300")
+worker.lane(tubes: "emails", threads: 2) do |job|
+  puts "sending: #{job.body}"
+end
+worker.run   <span class="c"># until Ctrl-C, or SIGTERM</span></pre>
+<p>For Rails, there's an <a href="using.html#rails">ActiveJob adapter</a>. For other languages, use any <a href="https://github.com/beanstalkd/beanstalkd/wiki/Client-Libraries">beanstalkd client</a>, as Tuber speaks beanstalkd's protocol. In Python, with <a href="https://pypi.org/project/greenstalk/">greenstalk</a>:</p>
+<pre class="term">import greenstalk
+
+with greenstalk.Client(("127.0.0.1", 11300), use="emails", watch="emails") as client:
+    client.put("welcome ada@example.com")
+    job = client.reserve()
+    print("sending:", job.body)
+    client.delete(job)</pre>
+
+<h2 id="next">Where to go next</h2>
+<div class="next">
+  <a href="running.html"><b>Running Tuber</b><span>For whoever looks after the server: Docker and systemd, persistence, limits, health checks, monitoring and upgrades.</span></a>
+  <a href="using.html"><b>Using Tuber</b><span>For whoever writes the app: putting and working jobs, failures, unique jobs, groups, rate limits and schedules.</span></a>
+  <a href="commands.html"><b>Commands</b><span>Every command on one page, for the shell and for the protocol.</span></a>
+</div>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Written for Tuber 0.39.</span>
+    <span><a href="https://github.com/tuberq/tuberq.github.io/blob/main/docs/index.html">Edit this page</a> · <a href="https://github.com/tuberq/tuber/releases">Releases</a> · <a href="https://github.com/tuberq">GitHub</a></span>
+  </div>
+</footer>
+</body>
+</html>
