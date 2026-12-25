@@ -66,6 +66,12 @@ pre.term .c { color: var(--code-muted); }
 pre.term .p { color: var(--code-accent); user-select: none; }
 .note { border-left: 3px solid var(--accent); background: var(--bg-alt); padding: 12px 16px; border-radius: 0 8px 8px 0; }
 
+/* Examples in several languages. Without tabs.js each shows under its own heading. */
+.tablist { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 16px; }
+.tablist button { font: 600 15px var(--sans); color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 14px; cursor: pointer; }
+.tablist button:hover { color: var(--text); }
+.tablist button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
 .scroll { overflow-x: auto; margin: 0 0 20px; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
 th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); }
